@@ -52,6 +52,38 @@ educare:
       url: ${EDUCARE_LIVEKIT_URL:}
       api-key: ${EDUCARE_LIVEKIT_API_KEY:}
       api-secret: ${EDUCARE_LIVEKIT_API_SECRET:}
+  # Conversation practice with an AI (change 19).
+  conversation:
+    minimum-duration: 7m
+    minimum-messages: 6
+    # Longest interval between two student messages that counts as conversation time.
+    max-gap: 2m
+    min-message-interval: 3s
+    idle-timeout: 30m
+    max-messages: 200
+    default-conversations-per-day: 1
+    max-topics-per-teacher: 100
+    translation-language: pt
+    # Languages a student can choose: code -> English name (the name goes into the AI's instructions).
+    languages:
+      en: English
+      es: Spanish
+      fr: French
+      de: German
+      it: Italian
+      pt: Brazilian Portuguese
+  ai:
+    provider: claude
+    # Without an API key, starting a conversation, sending a message and translating answer 503.
+    claude:
+      api-key: ${EDUCARE_ANTHROPIC_API_KEY:}
+      model: ${EDUCARE_AI_MODEL:claude-haiku-5-5}
+      max-tokens: 300
+      translation-max-tokens: 600
+      # Sonnet 5.5, Opus 5.5 and Fable reject disabled thinking: set false (and raise max-tokens) when using them.
+      disable-thinking: ${EDUCARE_AI_DISABLE_THINKING:true}
+      timeout: 30s
+      max-retries: 2
 
 ---
 spring:

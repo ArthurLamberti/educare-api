@@ -80,7 +80,8 @@ curl -s localhost:8080/api/students -H 'X-Tenant: demo' -H "Authorization: Beare
   -d '{"name":"Maria","email":"maria@demo.com","birthDate":"2012-03-04","initialPassword":"maria-temp-1"}'
 ```
 
-Response fields: `id`, `name`, `email`, `birthDate`, `teacherId`, `teacherName`, `active`, `createdAt`.
+Response fields: `id`, `name`, `email`, `birthDate`, `teacherId`, `teacherName`, `active`, `createdAt`,
+`conversationsPerDay` (the student's own AI conversation limit, or null) and `effectiveConversationsPerDay`.
 
 ### Lessons
 
@@ -302,6 +303,41 @@ curl -s localhost:8080/api/reviews -H 'X-Tenant: demo' -H "Authorization: Bearer
 curl -s localhost:8080/api/flashcards/progress -H 'X-Tenant: demo' -H "Authorization: Bearer $TEACHER"
 ```
 
+### Conversation practice (AI)
+
+A student talks in writing with an AI (Claude, behind `ConversationAi`) on a suggested topic or one of their own,
+in a language they choose. The goal is **7 minutes of conversation time with at least 6 messages**. Conversation
+time adds up the intervals between the student's messages, each counted up to 2 minutes, so waiting does not count.
+Replies are short (a token limit, not only an instruction), and the AI does not write essays, solve homework or
+translate texts the student brings. Asked in the chat, it repeats its own previous message in Portuguese.
+
+| Endpoint | Who | Notes |
+|---|---|---|
+| `GET /api/conversation-languages` | all | `[{"code","name"}]`, from `educare.conversation.languages` |
+| `GET /api/conversation-topics` | student, teacher | active platform topics (`source: PLATFORM`, kept as data) then the teacher's own (`TEACHER`); admins 403 |
+| `POST /api/conversation-topics`, `PUT /api/conversation-topics/{id}`, `DELETE /api/conversation-topics/{id}` | teacher | `{"title","description?"}` (100 / 500); unique per teacher ignoring case (409); at most 100; platform or other teachers' topics → 404 |
+| `POST /api/conversations` | student | `{"language","topicId" or "customTopic","levelId?"}` → 201 `{"conversation","messages"}`, the AI's opening message included; ends the student's open conversation; over the daily limit → 429 `code: CONVERSATION_LIMIT_REACHED` |
+| `POST /api/conversations/{id}/messages` | the student | `{"content"}` (max 2000) → 201 `{"message","reply","conversation"}`; ended → 409; less than 3 s after the previous message → 429; at 200 messages the conversation ends (409) |
+| `POST /api/conversations/{id}/messages/{messageId}/translation` | the student | an AI message in Portuguese, stored (asking again does not call the AI); does not count as conversation; student messages or Portuguese conversations → 409 |
+| `POST /api/conversations/{id}/end` | the student | idempotent; idle conversations are ended after 30 minutes at their last activity |
+| `PUT` / `DELETE /api/conversations/{id}/share` | the student | share an ended conversation with their teacher (open → 409) or stop sharing |
+| `GET /api/conversations` | all | newest first; students: all theirs; teachers: shared conversations of their students; admins: shared in the school; `studentId` filter |
+| `GET /api/conversations/{id}` | as above | `{"conversation","messages"}`; anything not visible → 404 |
+| `GET /api/conversations/quota` | student | `{"limit","usedToday","remaining"}` for the school's current day |
+| `PUT /api/students/{id}/conversation-limit` | the student's teacher, admins | `{"conversationsPerDay": 0..50 or null}` (null: the default, 1 per day) → 204 |
+
+A conversation carries `durationSeconds`, `minimumSeconds`, `studentMessageCount`, `minimumMessages`,
+`completed` (and `completedAt`, never cleared), `status` (`OPEN`/`ENDED`), `shared`, `messageCount`, the topic
+(copied, so editing or deleting the suggested topic changes nothing) and the language. When the AI is not
+configured, fails or refuses, starting, sending and translating answer 503 and nothing of the request is stored.
+Only the student's first name, the topic and the messages are sent to the AI. Rules and limits are in
+`educare.conversation.*`, the provider in `educare.ai.*` (see Configuration).
+
+```bash
+curl -s localhost:8080/api/conversations -H 'X-Tenant: demo' -H "Authorization: Bearer $STUDENT" \
+  -H 'Content-Type: application/json' -d '{"language":"en","customTopic":"My last holiday"}'
+```
+
 ### Creating a school (platform operator)
 
 ```bash
@@ -414,6 +450,9 @@ never changes). Allowed to a school's admins and to the teacher of an individual
 | `EDUCARE_ADMIN_EMAIL`, `EDUCARE_ADMIN_NAME` | System admin created at startup if missing (no default email: unset, none is created; name default "Administrador") |
 | `EDUCARE_LIVEKIT_URL` | LiveKit project URL (`wss://<project>.livekit.cloud`) for the virtual rooms of online lessons |
 | `EDUCARE_LIVEKIT_API_KEY`, `EDUCARE_LIVEKIT_API_SECRET` | LiveKit project API key and secret (any of the three empty: joining virtual rooms answers 503) |
+| `EDUCARE_ANTHROPIC_API_KEY` | Anthropic API key for conversation practice (empty: starting a conversation, sending a message and translating answer 503) |
+| `EDUCARE_AI_MODEL` | Claude model of the conversations (default `claude-haiku-5-5`) |
+| `EDUCARE_AI_DISABLE_THINKING` | `true` (default) keeps the reply limit for visible text; `false` for models that reject it (`claude-sonnet-5-5`, `claude-opus-5-5`) |
 | `EDUCARE_MAIL_OPERATOR` | Who is told that a new space waits for activation (empty: nobody; dev: `operador@educare.localhost`) |
 | `MAIL_HOST`, `MAIL_PORT` | SMTP in `dev` (default Mailpit, `localhost:1026`); in `prod` set `SPRING_MAIL_HOST`, `SPRING_MAIL_PORT`, `SPRING_MAIL_USERNAME`, `SPRING_MAIL_PASSWORD`. Without an SMTP host, emails are only logged |
 

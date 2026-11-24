@@ -1,6 +1,8 @@
 package br.com.educare.api.student
 
 import jakarta.validation.constraints.Email
+import jakarta.validation.constraints.Max
+import jakarta.validation.constraints.Min
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Past
 import jakarta.validation.constraints.Size
@@ -47,9 +49,19 @@ data class StudentResponse(
     val teacherName: String,
     val active: Boolean,
     val createdAt: Instant,
+    /** The student's own daily conversation limit, or null for the platform default. */
+    val conversationsPerDay: Int?,
+    /** The limit that applies: [conversationsPerDay] or the platform default. */
+    val effectiveConversationsPerDay: Int,
 )
 
-fun Student.toResponse() = StudentResponse(
+/** `null` goes back to the platform default; 0 blocks conversations. */
+data class ConversationLimitRequest(
+    @field:Min(0) @field:Max(50)
+    val conversationsPerDay: Int?,
+)
+
+fun Student.toResponse(defaultConversationsPerDay: Int) = StudentResponse(
     id = requireNotNull(id),
     name = user.name,
     email = user.email,
@@ -58,4 +70,6 @@ fun Student.toResponse() = StudentResponse(
     teacherName = teacher.name,
     active = user.active,
     createdAt = user.createdAt,
+    conversationsPerDay = conversationsPerDay,
+    effectiveConversationsPerDay = conversationsPerDay ?: defaultConversationsPerDay,
 )

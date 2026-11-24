@@ -24,7 +24,7 @@ import tools.jackson.databind.json.JsonMapper
 
 /** Base for API tests: real PostgreSQL, Spring Security, clean database and helpers per test. */
 @SpringBootTest
-@Import(TestcontainersConfiguration::class, ClockTestConfiguration::class, MailTestConfiguration::class, RoomTestConfiguration::class)
+@Import(TestcontainersConfiguration::class, ClockTestConfiguration::class, MailTestConfiguration::class, RoomTestConfiguration::class, ConversationAiTestConfiguration::class)
 @ActiveProfiles("test")
 abstract class IntegrationTest {
 
@@ -37,6 +37,7 @@ abstract class IntegrationTest {
     @Autowired lateinit var clock: MutableClock
     @Autowired lateinit var mailer: RecordingMailer
     @Autowired lateinit var rateLimiter: RateLimiter
+    @Autowired lateinit var conversationAi: FakeConversationAi
 
     lateinit var mockMvc: MockMvc
 
@@ -48,6 +49,7 @@ abstract class IntegrationTest {
         clock.now = null
         mailer.sent.clear()
         rateLimiter.clear()
+        conversationAi.reset()
         mockMvc = MockMvcBuilders.webAppContextSetup(context).apply<org.springframework.test.web.servlet.setup.DefaultMockMvcBuilder>(springSecurity()).build()
     }
 

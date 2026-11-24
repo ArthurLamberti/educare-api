@@ -33,6 +33,8 @@ class GlobalExceptionHandler {
             "ux_assignments_open" in message -> "This task is already assigned to the student"
             "uk_tenants_slug" in message -> "This address is already taken"
             "ux_task_categories_teacher_name" in message -> "You already have a category with this name"
+            "ux_conversation_topics_teacher_title" in message -> "You already have a topic with this title"
+            "ux_conversations_open_student" in message -> "Another conversation was started at the same time"
             "ux_cards_student_front" in message -> "The student already has a card with this front"
             else -> "The data conflicts with existing records"
         }
@@ -67,6 +69,12 @@ class GlobalExceptionHandler {
         ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
             .header(HttpHeaders.RETRY_AFTER, ex.retryAfterSeconds.toString())
             .body(ProblemDetail.forStatusAndDetail(HttpStatus.TOO_MANY_REQUESTS, ex.message ?: "Too many requests"))
+
+    @ExceptionHandler(LimitReachedException::class)
+    fun handleLimitReached(ex: LimitReachedException): ProblemDetail =
+        ProblemDetail.forStatusAndDetail(HttpStatus.TOO_MANY_REQUESTS, ex.message ?: "Limit reached").apply {
+            setProperty("code", ex.code)
+        }
 
     @ExceptionHandler(UnauthorizedException::class)
     fun handleUnauthorized(ex: UnauthorizedException): ProblemDetail =

@@ -56,6 +56,10 @@ services:
       EDUCARE_LIVEKIT_URL: ${LIVEKIT_URL:-}
       EDUCARE_LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-}
       EDUCARE_LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-}
+      # Conversation practice with an AI (Claude); empty key: conversations answer 503
+      EDUCARE_ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      EDUCARE_AI_MODEL: ${AI_MODEL:-claude-haiku-5-5}
+      EDUCARE_AI_DISABLE_THINKING: ${AI_DISABLE_THINKING:-true}
     ports:
       # Localhost only: the web reaches the API through educare-net; this is for SSH tunnels
       - "127.0.0.1:${SERVER_PORT:-8082}:8080"

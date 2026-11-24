@@ -19,6 +19,12 @@ class EmailNotConfirmedException : RuntimeException("Confirm your email address 
 /** A rate limit was hit. Rendered as 429 with `Retry-After`. */
 class TooManyRequestsException(val retryAfterSeconds: Long) : RuntimeException("Too many attempts; try again later")
 
+/**
+ * A usage limit of the user's plan was reached (e.g. conversations per day). Rendered as 429 with [code], so
+ * clients can offer more; unlike [TooManyRequestsException], waiting a few seconds does not help.
+ */
+class LimitReachedException(val code: String, message: String) : RuntimeException(message)
+
 /** An outside service the request depends on is down or not configured. Rendered as 503. */
 class ServiceUnavailableException(message: String) : RuntimeException(message)
 

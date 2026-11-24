@@ -4,6 +4,7 @@ import br.com.educare.api.auth.CurrentUser
 import br.com.educare.api.common.ConflictException
 import br.com.educare.api.common.FieldValidationException
 import br.com.educare.api.common.NotFoundException
+import br.com.educare.api.conversation.ConversationProperties
 import br.com.educare.api.user.Role
 import br.com.educare.api.user.User
 import br.com.educare.api.user.UserRepository
@@ -29,14 +30,15 @@ class StudentService(
     private val passwordEncoder: PasswordEncoder,
     private val userStatus: UserStatusCache,
     private val currentUser: CurrentUser,
+    private val conversation: ConversationProperties,
 ) {
 
     fun list(pageable: Pageable, teacherId: Long?, includeInactive: Boolean): Page<StudentResponse> {
         val scopedTeacher = if (currentUser.role == Role.TEACHER) currentUser.id else teacherId
-        return students.search(scopedTeacher, includeInactive, pageable.withEntitySort()).map { it.toResponse() }
+        return students.search(scopedTeacher, includeInactive, pageable.withEntitySort()).map { it.toResponse(conversation.defaultConversationsPerDay) }
     }
 
-    fun get(id: Long): StudentResponse = find(id).toResponse()
+    fun get(id: Long): StudentResponse = find(id).toResponse(conversation.defaultConversationsPerDay)
 
     @Transactional
     fun create(request: CreateStudentRequest): StudentResponse {
@@ -56,7 +58,7 @@ class StudentService(
                 mustChangePassword = true,
             ),
         )
-        return students.save(Student(user = user, teacher = teacher, birthDate = request.birthDate)).toResponse()
+        return students.save(Student(user = user, teacher = teacher, birthDate = request.birthDate)).toResponse(conversation.defaultConversationsPerDay)
     }
 
     @Transactional
@@ -70,7 +72,7 @@ class StudentService(
         if (currentUser.role == Role.ADMIN && request.teacherId != null && request.teacherId != student.teacher.id) {
             student.teacher = activeTeacher(request.teacherId)
         }
-        return student.toResponse()
+        return student.toResponse(conversation.defaultConversationsPerDay)
     }
 
     @Transactional
@@ -78,6 +80,12 @@ class StudentService(
         val user = find(id).user
         user.active = active
         userStatus.evict(requireNotNull(user.id))
+    }
+
+    /** Change 19: the student's own daily conversation limit (null = the platform default). */
+    @Transactional
+    fun setConversationLimit(id: Long, request: ConversationLimitRequest) {
+        find(id).conversationsPerDay = request.conversationsPerDay
     }
 
     private fun find(id: Long): Student {

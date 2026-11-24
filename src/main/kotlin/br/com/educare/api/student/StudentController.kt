@@ -51,6 +51,12 @@ class StudentController(private val service: StudentService) {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     fun delete(@PathVariable id: Long) = service.setActive(id, false)
 
+    /** Change 19: how many AI conversations the student can start per day. */
+    @PutMapping("/{id}/conversation-limit")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun setConversationLimit(@PathVariable id: Long, @Valid @RequestBody request: ConversationLimitRequest) =
+        service.setConversationLimit(id, request)
+
     @PostMapping("/{id}/activate")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     fun activate(@PathVariable id: Long) = service.setActive(id, true)

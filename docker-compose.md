@@ -34,7 +34,8 @@ docker inspect --format '{{.State.Health.Status}}' educare-api   # should reach 
 See `.env.example`. Required: `DATABASE_PASSWORD`, `EDUCARE_JWT_SECRET` (32+ bytes), `EDUCARE_PLATFORM_KEY`,
 `EDUCARE_ADMIN_EMAIL`, `ROOT_DOMAIN`, `SMTP_HOST` and `MAIL_FROM`. Optional: `SMTP_PORT` (587), `SMTP_USERNAME`,
 `SMTP_PASSWORD`, `SMTP_AUTH`, `SMTP_STARTTLS` (`true`), `MAIL_OPERATOR`, `LIVEKIT_URL`, `LIVEKIT_API_KEY`,
-`LIVEKIT_API_SECRET`, `DATABASE_NAME`, `DATABASE_USERNAME`, `DATABASE_PORT`, `SERVER_PORT`,
+`LIVEKIT_API_SECRET`, `ANTHROPIC_API_KEY`, `AI_MODEL` (`claude-haiku-5-5`), `AI_DISABLE_THINKING` (`true`; `false`
+for models that reject it, such as `claude-sonnet-5-5` and `claude-opus-5-5`), `DATABASE_NAME`, `DATABASE_USERNAME`, `DATABASE_PORT`, `SERVER_PORT`,
 `SPRING_PROFILES_ACTIVE` (`prod`). Generate secrets with `openssl rand -base64 48`.
 
 ### Health check

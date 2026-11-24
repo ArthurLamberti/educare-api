@@ -27,6 +27,9 @@ class Student(
 
     var birthDate: LocalDate? = null,
 
+    /** The student's own daily conversation limit (change 19); null means the platform default. */
+    var conversationsPerDay: Int? = null,
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     val id: Long? = null,
