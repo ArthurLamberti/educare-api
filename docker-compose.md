@@ -50,8 +50,15 @@ The container uses `GET /actuator/health/readiness`, which includes the database
 1. `build`: Gradle build and tests.
 2. `docker` (push to `main` or `staging`): publishes `ghcr.io/arthurlamberti/educare-api` with `latest`
    (main) or `staging`, plus `<commit sha>`.
-3. `deploy` (push to `staging` only): connects to the VPS over SSH, runs `docker compose pull api` and
-   `docker compose up -d --no-build --no-deps api` with `API_IMAGE_TAG=<sha>` and waits for `healthy`.
+3. `deploy` (push to `staging` only): connects to the VPS over SSH and
+   - replaces the VPS `docker-compose.yml` with the commit's (the previous one is kept as `docker-compose.yml.prev`),
+     after checking `.env`: the deploy fails when `.env` has a name that `.env.example` does not list (a misspelt
+     variable would otherwise be ignored) or misses a required variable, and warns when `ANTHROPIC_API_KEY` is empty;
+   - runs `docker compose pull api` and `docker compose up -d --no-build --no-deps api` with `API_IMAGE_TAG=<sha>`
+     and waits for `healthy`.
+
+   So changes to `docker-compose.yml` reach the VPS with the deploy; only `.env` is edited by hand. A new
+   variable must be added to `.env.example` before it can be used in `.env`.
 
 Versions: `.github/workflows/release.yml` (release-please) keeps a release PR up to date from the
 `feat:`/`fix:` commits on `main`; merging it creates the tag `vX.Y.Z`, the GitHub Release, the `CHANGELOG.md`

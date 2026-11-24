@@ -69,7 +69,8 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  # On the VPS: pulls the commit's image and recreates only the API container. Only on the staging branch.
+  # On the VPS: brings docker-compose.yml up to date with this commit, checks .env against it and .env.example,
+  # then pulls the commit's image and recreates only the API container. Only on the staging branch.
   deploy:
     needs: docker
     if: github.ref == 'refs/heads/staging'
@@ -84,6 +85,14 @@ jobs:
       packages: read
 
     steps:
+      - uses: actions/checkout@v4
+
+      # The files go over SSH as base64 in the environment: no extra action and no partial copy on the VPS.
+      - name: Pack the compose file and the variable list
+        run: |
+          echo "COMPOSE_B64=$(base64 -w0 docker-compose.yml)" >> "$GITHUB_ENV"
+          echo "ENV_EXAMPLE_B64=$(base64 -w0 .env.example)" >> "$GITHUB_ENV"
+
       - name: Deploy via SSH
         uses: appleboy/ssh-action@v1.2.0
         env:
@@ -96,10 +105,33 @@ jobs:
           port: ${{ secrets.VPS_PORT || 22 }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_SSH_KEY }}
-          envs: API_IMAGE_TAG,GHCR_USER,GHCR_TOKEN,APP_DIR
+          envs: API_IMAGE_TAG,GHCR_USER,GHCR_TOKEN,APP_DIR,COMPOSE_B64,ENV_EXAMPLE_B64
           script: |
             set -eu
             cd "$APP_DIR"
+
+            # This commit's compose file, checked against .env before it replaces the current one
+            mkdir -p .deploy
+            echo "$COMPOSE_B64" | base64 -d > .deploy/docker-compose.yml
+            echo "$ENV_EXAMPLE_B64" | base64 -d > .deploy/env.example
+
+            # Every name in .env must be in .env.example: a misspelt name would be silently ignored
+            grep -oE '^[A-Za-z_][A-Za-z0-9_]*=' .env | tr -d '=' | sort -u > .deploy/names.env
+            grep -oE '^[A-Za-z_][A-Za-z0-9_]*=' .deploy/env.example | tr -d '=' | sort -u > .deploy/names.example
+            unknown=$(comm -23 .deploy/names.env .deploy/names.example)
+            if [ -n "$unknown" ]; then
+              echo "Unknown variables in $APP_DIR/.env (not in .env.example):"
+              echo "$unknown"
+              exit 1
+            fi
+            # Required variables (${VAR:?...} in the compose file) and syntax
+            API_IMAGE_TAG="$API_IMAGE_TAG" docker compose -f .deploy/docker-compose.yml --env-file .env config -q
+            if ! grep -qE '^ANTHROPIC_API_KEY=.+' .env; then
+              echo "warning: ANTHROPIC_API_KEY is empty; conversation practice will answer 503"
+            fi
+
+            if [ -f docker-compose.yml ]; then cp -p docker-compose.yml docker-compose.yml.prev; fi
+            mv .deploy/docker-compose.yml docker-compose.yml
             echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
             export API_IMAGE_TAG
             docker compose pull api
