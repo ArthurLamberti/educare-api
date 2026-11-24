@@ -6,12 +6,19 @@ import br.com.educare.api.common.FieldValidationException
 import br.com.educare.api.common.LimitReachedException
 import br.com.educare.api.common.NotFoundException
 import br.com.educare.api.common.TooManyRequestsException
+import br.com.educare.api.flashcard.Card
+import br.com.educare.api.flashcard.CardBatchResponse
+import br.com.educare.api.flashcard.CardRequest
+import br.com.educare.api.flashcard.CardSource
+import br.com.educare.api.flashcard.FlashcardService
 import br.com.educare.api.level.LevelRepository
 import br.com.educare.api.student.Student
 import br.com.educare.api.student.StudentRepository
 import br.com.educare.api.tenant.TenantContext
 import br.com.educare.api.tenant.TenantDirectory
 import br.com.educare.api.user.Role
+import br.com.educare.api.user.UserRepository
+import tools.jackson.databind.json.JsonMapper
 import org.springframework.data.domain.Page
 import org.springframework.data.domain.PageRequest
 import org.springframework.data.domain.Pageable
@@ -43,6 +50,11 @@ class ConversationService(
     private val currentUser: CurrentUser,
     private val properties: ConversationProperties,
     private val clock: Clock,
+    private val feedbacks: ConversationFeedbackRepository,
+    private val reviews: ConversationReviewRepository,
+    private val users: UserRepository,
+    private val jsonMapper: JsonMapper,
+    private val flashcards: FlashcardService,
 ) {
 
     @Transactional
@@ -162,23 +174,160 @@ class ConversationService(
         conversation.unshare()
     }
 
-    /** Newest first. Students see all theirs; teachers and admins only shared ones. */
-    fun list(pageable: Pageable, studentId: Long?): Page<ConversationResponse> {
-        val sorted = PageRequest.of(pageable.pageNumber, pageable.pageSize, Sort.by(Sort.Order.desc("startedAt"), Sort.Order.desc("id")))
+    /**
+     * The AI's feedback on the student's ended conversation, generated on the first request and stored: later
+     * requests, at the same time included (the conversation is locked), return the stored one.
+     */
+    @Transactional
+    fun feedback(id: Long): FeedbackResponse {
+        val conversation = conversations.findByIdForUpdate(id)?.takeIf { isOwn(it) } ?: throw notFound(id)
+        if (conversation.open) throw ConflictException("End the conversation before asking for feedback")
+        feedbacks.findByIdOrNull(id)?.let { return it.toResponse(conversation) }
+        if (conversation.studentMessageCount < properties.feedbackMinStudentMessages) {
+            throw ConflictException("Feedback needs at least ${properties.feedbackMinStudentMessages} messages of yours")
+        }
+        val history = messages.findByConversationIdOrderByPosition(id).map { Turn(it.author, it.content) }
+        val result = ai.feedback(
+            setupOf(conversation),
+            history,
+            requireNotNull(properties.languageName(properties.translationLanguage)),
+        )
+        val now = clock.instant()
+        val saved = feedbacks.save(ConversationFeedback(id, jsonMapper.writeValueAsString(result.draft), result.model, now))
+        conversation.feedbackGenerated(now)
+        return saved.toResponse(conversation)
+    }
+
+    /**
+     * Turns the feedback's suggested words at [request] positions into the conversation's student's flashcards,
+     * marked as AI. Allowed to the student who owns the conversation and to their teacher when it is shared.
+     */
+    @Transactional
+    fun addVocabularyCards(id: Long, request: VocabularyCardsRequest): CardBatchResponse {
+        val conversation = conversations.findByIdOrNull(id)?.takeIf { isVisible(it) } ?: throw notFound(id)
+        val feedback = feedbacks.findByIdOrNull(id) ?: throw ConflictException("This conversation has no feedback yet")
+        val vocabulary = draftOf(feedback).vocabulary
+        val positions = requireNotNull(request.items).distinct()
+        if (positions.any { it !in vocabulary.indices }) {
+            throw FieldValidationException("items", "must be positions from 0 to ${vocabulary.size - 1}")
+        }
+        // Locked like the teacher's own additions, so the duplicate rule and the card limit hold.
+        val student = students.findByIdForUpdate(requireNotNull(conversation.student.id)) ?: throw notFound(id)
+        val requests = positions.map { vocabulary[it] }.map { CardRequest(it.term, it.meaning) }
+        return flashcards.addFor(student, requests, CardSource.AI)
+    }
+
+    /** Shares the student's ended conversation and asks their teacher to review it. */
+    @Transactional
+    fun requestReview(id: Long): ConversationDetailResponse {
+        val conversation = conversations.findByIdForUpdate(id)?.takeIf { isOwn(it) } ?: throw notFound(id)
+        if (conversation.open) throw ConflictException("End the conversation before asking for a review")
+        if (conversation.reviewStatus == ReviewStatus.REVIEWED) throw ConflictException("This conversation has already been reviewed")
+        conversation.requestReview(clock.instant())
+        return detailOf(conversation)
+    }
+
+    /** Cancels a pending request; the conversation stays shared. */
+    @Transactional
+    fun cancelReviewRequest(id: Long) {
+        val conversation = conversations.findByIdForUpdate(id)?.takeIf { isOwn(it) } ?: throw notFound(id)
+        if (conversation.reviewStatus == ReviewStatus.REVIEWED) throw ConflictException("This conversation has already been reviewed")
+        conversation.cancelReviewRequest()
+    }
+
+    /** The teacher's review of a conversation whose student asked for one; sending it again replaces it. */
+    @Transactional
+    fun review(id: Long, request: ReviewRequest): ConversationDetailResponse {
+        val conversation = conversations.findByIdForUpdate(id)?.takeIf { isVisible(it) } ?: throw notFound(id)
+        if (conversation.reviewStatus == ReviewStatus.NONE) throw ConflictException("The student has not asked for a review")
+        val comment = request.comment?.trim()?.ifEmpty { null } ?: throw FieldValidationException("comment", "must not be blank")
+        val notes = request.aiFeedbackNotes?.trim()?.ifEmpty { null }
+        if (conversation.feedbackAt != null) {
+            val verdict = request.aiFeedbackVerdict
+                ?: throw FieldValidationException("aiFeedbackVerdict", "say whether the AI feedback is correct")
+            if (verdict == AiFeedbackVerdict.HAS_ISSUES && notes == null) {
+                throw FieldValidationException("aiFeedbackNotes", "say what the AI got wrong")
+            }
+        } else {
+            if (request.aiFeedbackVerdict != null) throw FieldValidationException("aiFeedbackVerdict", "this conversation has no AI feedback")
+            if (notes != null) throw FieldValidationException("aiFeedbackNotes", "this conversation has no AI feedback")
+        }
+        val verdict = request.aiFeedbackVerdict
+        val keptNotes = notes.takeIf { verdict == AiFeedbackVerdict.HAS_ISSUES }
+        val reviewer = users.getReferenceById(currentUser.id)
+        val now = clock.instant()
+        val existing = reviews.findByIdOrNull(id)
+        if (existing == null) {
+            reviews.save(ConversationReview(id, reviewer, comment, verdict, keptNotes, now, now))
+        } else {
+            existing.reviewer = reviewer
+            existing.comment = comment
+            existing.aiFeedbackVerdict = verdict
+            existing.aiFeedbackNotes = keptNotes
+            existing.updatedAt = now
+        }
+        conversation.reviewed()
+        reviews.flush()
+        return detailOf(conversation)
+    }
+
+    /**
+     * Newest first; with [review] = REQUESTED, oldest request first. Students see all theirs; teachers and admins
+     * only shared ones.
+     */
+    fun list(pageable: Pageable, studentId: Long?, review: ReviewStatus? = null): Page<ConversationResponse> {
+        val sort = if (review == ReviewStatus.REQUESTED) {
+            Sort.by(Sort.Order.asc("reviewRequestedAt"), Sort.Order.asc("id"))
+        } else {
+            Sort.by(Sort.Order.desc("startedAt"), Sort.Order.desc("id"))
+        }
+        val sorted = PageRequest.of(pageable.pageNumber, pageable.pageSize, sort)
         val page = when (currentUser.role) {
-            Role.STUDENT -> conversations.search(requireNotNull(currentStudent().id), null, null, sorted)
-            Role.TEACHER -> conversations.search(null, currentUser.id, studentId, sorted)
-            Role.ADMIN -> conversations.search(null, null, studentId, sorted)
+            Role.STUDENT -> conversations.search(requireNotNull(currentStudent().id), null, null, review, sorted)
+            Role.TEACHER -> conversations.search(null, currentUser.id, studentId, review, sorted)
+            Role.ADMIN -> conversations.search(null, null, studentId, review, sorted)
         }
         return page.map { it.toResponse(properties) }
     }
 
     fun get(id: Long): ConversationDetailResponse {
         val conversation = conversations.findByIdOrNull(id)?.takeIf { isVisible(it) } ?: throw notFound(id)
+        return detailOf(conversation)
+    }
+
+    private fun detailOf(conversation: Conversation): ConversationDetailResponse {
+        val id = requireNotNull(conversation.id)
         return ConversationDetailResponse(
             conversation.toResponse(properties),
             messages.findByConversationIdOrderByPosition(id).map { it.toResponse() },
+            conversation.feedbackAt?.let { feedbacks.findByIdOrNull(id)?.toResponse(conversation) },
+            reviewOf(conversation),
         )
+    }
+
+    private fun reviewOf(conversation: Conversation): ReviewResponse? {
+        val written = if (conversation.reviewStatus == ReviewStatus.REVIEWED) reviews.findByIdOrNull(requireNotNull(conversation.id)) else null
+        if (conversation.reviewStatus == ReviewStatus.NONE) return null
+        return ReviewResponse(
+            status = conversation.reviewStatus,
+            requestedAt = conversation.reviewRequestedAt,
+            comment = written?.comment,
+            aiFeedbackVerdict = written?.aiFeedbackVerdict,
+            aiFeedbackNotes = written?.aiFeedbackNotes,
+            reviewerName = written?.reviewer?.name,
+            reviewedAt = written?.reviewedAt,
+            updatedAt = written?.updatedAt,
+        )
+    }
+
+    private fun draftOf(feedback: ConversationFeedback): FeedbackDraft = jsonMapper.readValue(feedback.content, FeedbackDraft::class.java)
+
+    /** With each suggested word marked when the conversation's student already has it as a card. */
+    private fun ConversationFeedback.toResponse(conversation: Conversation): FeedbackResponse {
+        val draft = draftOf(this)
+        val owned = flashcards.existingKeys(requireNotNull(conversation.student.id), draft.vocabulary.map { it.term })
+        val vocabulary = draft.vocabulary.map { VocabularyItemResponse(it.term, it.meaning, it.example, Card.keyOf(it.term) in owned) }
+        return FeedbackResponse(draft.strengths, draft.mistakes, vocabulary, draft.tip, draft.estimatedLevel, "AI", model, createdAt)
     }
 
     fun quota(): ConversationQuotaResponse {

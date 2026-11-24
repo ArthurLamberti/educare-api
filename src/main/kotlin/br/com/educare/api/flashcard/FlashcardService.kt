@@ -56,8 +56,16 @@ class FlashcardService(
      * already has or that appeared earlier in the list. All the new cards are saved or none.
      */
     @Transactional
-    fun addNew(studentId: Long, requests: List<CardRequest>): CardBatchResponse {
-        val student = ownStudent(studentId, lock = true)
+    fun addNew(studentId: Long, requests: List<CardRequest>): CardBatchResponse =
+        addFor(ownStudent(studentId, lock = true), requests, CardSource.TEACHER)
+
+    /**
+     * Adds [requests] with [source] to [student], whom the caller has already checked and locked; same rules as
+     * [addNew], and no error when every card is skipped.
+     */
+    @Transactional
+    fun addFor(student: Student, requests: List<CardRequest>, source: CardSource): CardBatchResponse {
+        val studentId = requireNotNull(student.id)
         val existing = cards.findByStudentIdAndFrontKeyIn(studentId, requests.map { Card.keyOf(it.front) }.toSet())
             .mapTo(HashSet()) { it.frontKey }
         val (fresh, skipped) = requests.partition { existing.add(Card.keyOf(it.front)) }
@@ -70,7 +78,7 @@ class FlashcardService(
             )
         }
         val now = clock.instant()
-        val added = cards.saveAllAndFlush(fresh.map { Card(student, it.front.trim(), it.back.trim(), now) })
+        val added = cards.saveAllAndFlush(fresh.map { Card(student, it.front.trim(), it.back.trim(), now, source) })
         return CardBatchResponse(added = added.map { it.toResponse() }, skipped = skipped.map { it.front.trim() })
     }
 
@@ -117,6 +125,11 @@ class FlashcardService(
     private fun ownCard(id: Long): Card =
         cards.findByIdOrNull(id)?.takeIf { it.student.teacher.id == currentUser.id }
             ?: throw NotFoundException("Card $id not found")
+
+    /** Fronts (by [Card.keyOf]) among [fronts] that [studentId] already has. */
+    fun existingKeys(studentId: Long, fronts: Collection<String>): Set<String> =
+        if (fronts.isEmpty()) emptySet()
+        else cards.findByStudentIdAndFrontKeyIn(studentId, fronts.map { Card.keyOf(it) }.toSet()).mapTo(HashSet()) { it.frontKey }
 
     private fun duplicate(front: String) =
         ConflictException("The student already has a card for \"${front.trim()}\"")

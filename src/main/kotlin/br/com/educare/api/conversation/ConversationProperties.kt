@@ -21,6 +21,8 @@ data class ConversationProperties(
     /** Conversations a student can start per day, unless the student has their own limit. */
     val defaultConversationsPerDay: Int = 1,
     val maxTopicsPerTeacher: Int = 100,
+    /** Student messages an ended conversation needs before the AI gives feedback on it. */
+    val feedbackMinStudentMessages: Int = 3,
     /** Language AI messages are translated into, on request; one of [languages]. */
     val translationLanguage: String = "pt",
     /** Languages a student can choose: code to English name, in display order. */

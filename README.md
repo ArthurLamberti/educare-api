@@ -263,8 +263,11 @@ student). Only the student's teacher adds, edits or deletes them; the student re
 | `POST /api/students/{studentId}/cards` | the student's teacher | `{"front", "back"}`; 2000 cards → 409 |
 | `POST /api/students/{studentId}/cards/batch` | the student's teacher | `{"cards": [{"front", "back"}, ...]}` (1 to 500), all or nothing: an invalid item → 400 with `errors["cards[i].front"]`, going past 2000 cards → 409 |
 | `GET /api/cards` | student | their own cards |
-| `PUT /api/cards/{id}`, `DELETE /api/cards/{id}` | the student's teacher | edits keep the review state |
+| `PUT /api/cards/{id}`, `DELETE /api/cards/{id}` | the student's teacher | edits keep the review state and the `source` |
 | `GET /api/flashcards/progress` | teacher, admin | per student (teacher: their active students): `cards`, `newCards`, `learning`, `mature`, `dueToday`, `newToday`, `reviewsLast7Days` |
+
+Every card carries `source`: `TEACHER`, or `AI` for cards made from the vocabulary of a conversation feedback
+(see Conversation practice). The source is set at creation and never changes.
 
 ```bash
 curl -s localhost:8080/api/students/1/cards/batch -H 'X-Tenant: demo' -H "Authorization: Bearer $TEACHER" \
@@ -277,7 +280,7 @@ The review state lives on the card (a card never reviewed is **new**). "Today" i
 
 | Endpoint | Who | Notes |
 |---|---|---|
-| `GET /api/reviews/queue` | student | due cards (oldest due first), then new cards in the order added: at most **20 new cards per school day**; at most 200 cards per response. `dueCount`, `newCount`, `cards[]` (`cardId`, `front`, `back`, `isNew`, `dueAt`), `nextDueAt` when nothing is due |
+| `GET /api/reviews/queue` | student | due cards (oldest due first), then new cards in the order added: at most **20 new cards per school day**; at most 200 cards per response. `dueCount`, `newCount`, `cards[]` (`cardId`, `front`, `back`, `source`, `isNew`, `dueAt`), `nextDueAt` when nothing is due |
 | `POST /api/reviews` `{"cardId", "rating"}` | student | `rating`: `AGAIN`, `HARD`, `GOOD`, `EASY`; answers the new `dueAt`, `intervalDays`, `ease`, `repetitions`. Another student's card → 404 |
 | `GET /api/reviews/progress` | student | their counters, same fields as `/api/flashcards/progress` |
 
@@ -321,15 +324,21 @@ translate texts the student brings. Asked in the chat, it repeats its own previo
 | `POST /api/conversations/{id}/messages/{messageId}/translation` | the student | an AI message in Portuguese, stored (asking again does not call the AI); does not count as conversation; student messages or Portuguese conversations → 409 |
 | `POST /api/conversations/{id}/end` | the student | idempotent; idle conversations are ended after 30 minutes at their last activity |
 | `PUT` / `DELETE /api/conversations/{id}/share` | the student | share an ended conversation with their teacher (open → 409) or stop sharing |
-| `GET /api/conversations` | all | newest first; students: all theirs; teachers: shared conversations of their students; admins: shared in the school; `studentId` filter |
-| `GET /api/conversations/{id}` | as above | `{"conversation","messages"}`; anything not visible → 404 |
+| `GET /api/conversations` | all | newest first; students: all theirs; teachers: shared conversations of their students; admins: shared in the school; `studentId` filter; `review` filter (`NONE`/`REQUESTED`/`REVIEWED`; `REQUESTED` lists the oldest request first, so a teacher's pending reviews and their count are `?review=REQUESTED`) |
+| `GET /api/conversations/{id}` | as above | `{"conversation","messages","feedback","review"}`; anything not visible → 404 |
+| `POST /api/conversations/{id}/feedback` | the student | AI feedback on an ended conversation, in Portuguese: `strengths` (1-3), `mistakes` (≤5, `original`/`correction`/`explanation`), `vocabulary` (≤5, `term`/`meaning`/`example`), `tip`, `estimatedLevel` (A1-C2 or null), `generatedBy: "AI"`, `model`; generated once and stored; open or fewer than 3 student messages → 409 |
+| `POST` / `DELETE /api/conversations/{id}/review-request` | the student | ask the teacher for a human review (shares the conversation; open or already reviewed → 409) or cancel a pending request |
+| `POST /api/conversations/{id}/feedback/vocabulary/cards` | the student; their teacher on a shared conversation | `{"items": [0, 2]}` (positions in the feedback's `vocabulary`) → 200 `{"added","skipped"}`: cards with the term on the front, the meaning on the back and `source: AI`; words the student already has are skipped (no error); out-of-range position → 400; no feedback → 409; card limit → 409. Each vocabulary item carries `inFlashcards` |
+| `PUT /api/conversations/{id}/review` | the student's teacher | `{"comment","aiFeedbackVerdict?","aiFeedbackNotes?"}` (4000 / 2000): the verdict (`CORRECT`/`HAS_ISSUES`) is required when there is AI feedback and not allowed otherwise, `HAS_ISSUES` needs notes; sending again replaces it; not requested → 409 |
 | `GET /api/conversations/quota` | student | `{"limit","usedToday","remaining"}` for the school's current day |
 | `PUT /api/students/{id}/conversation-limit` | the student's teacher, admins | `{"conversationsPerDay": 0..50 or null}` (null: the default, 1 per day) → 204 |
 
 A conversation carries `durationSeconds`, `minimumSeconds`, `studentMessageCount`, `minimumMessages`,
 `completed` (and `completedAt`, never cleared), `status` (`OPEN`/`ENDED`), `shared`, `messageCount`, the topic
-(copied, so editing or deleting the suggested topic changes nothing) and the language. When the AI is not
-configured, fails or refuses, starting, sending and translating answer 503 and nothing of the request is stored.
+(copied, so editing or deleting the suggested topic changes nothing) and the language. Conversations also carry `hasFeedback`,
+`minimumFeedbackMessages` and `reviewStatus` (`NONE`/`REQUESTED`/`REVIEWED`); unsharing cancels a pending review
+request but keeps a written review. When the AI is not configured, fails or refuses, starting, sending,
+translating and feedback answer 503 and nothing of the request is stored.
 Only the student's first name, the topic and the messages are sent to the AI. Rules and limits are in
 `educare.conversation.*`, the provider in `educare.ai.*` (see Configuration).
 
@@ -452,6 +461,7 @@ never changes). Allowed to a school's admins and to the teacher of an individual
 | `EDUCARE_LIVEKIT_API_KEY`, `EDUCARE_LIVEKIT_API_SECRET` | LiveKit project API key and secret (any of the three empty: joining virtual rooms answers 503) |
 | `EDUCARE_ANTHROPIC_API_KEY` | Anthropic API key for conversation practice (empty: starting a conversation, sending a message and translating answer 503) |
 | `EDUCARE_AI_MODEL` | Claude model of the conversations (default `claude-haiku-5-5`) |
+| `EDUCARE_AI_FEEDBACK_MODEL` | Claude model that writes feedback on ended conversations (default: the conversation model) |
 | `EDUCARE_AI_DISABLE_THINKING` | `true` (default) keeps the reply limit for visible text; `false` for models that reject it (`claude-sonnet-5-5`, `claude-opus-5-5`) |
 | `EDUCARE_MAIL_OPERATOR` | Who is told that a new space waits for activation (empty: nobody; dev: `operador@educare.localhost`) |
 | `MAIL_HOST`, `MAIL_PORT` | SMTP in `dev` (default Mailpit, `localhost:1026`); in `prod` set `SPRING_MAIL_HOST`, `SPRING_MAIL_PORT`, `SPRING_MAIL_USERNAME`, `SPRING_MAIL_PASSWORD`. Without an SMTP host, emails are only logged |

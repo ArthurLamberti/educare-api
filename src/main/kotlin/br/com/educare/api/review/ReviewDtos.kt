@@ -22,6 +22,7 @@ data class QueueCard(
     val cardId: Long,
     val front: String,
     val back: String,
+    val source: br.com.educare.api.flashcard.CardSource,
     /** Never reviewed by this student. */
     val isNew: Boolean,
     /** Null for new cards. */

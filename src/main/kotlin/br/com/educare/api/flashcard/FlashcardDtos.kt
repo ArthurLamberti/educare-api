@@ -31,6 +31,7 @@ data class CardResponse(
     val studentId: Long,
     val front: String,
     val back: String,
+    val source: CardSource,
     /** Never rated by the student. */
     val isNew: Boolean,
     /** Next review; null for new cards. */
@@ -46,6 +47,7 @@ fun Card.toResponse() = CardResponse(
     studentId = requireNotNull(student.id),
     front = front,
     back = back,
+    source = source,
     isNew = isNew,
     dueAt = dueAt,
     intervalDays = intervalDays,

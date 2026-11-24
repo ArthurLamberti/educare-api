@@ -3,6 +3,10 @@ package br.com.educare.api.support
 import br.com.educare.api.common.ServiceUnavailableException
 import br.com.educare.api.conversation.ConversationAi
 import br.com.educare.api.conversation.ConversationSetup
+import br.com.educare.api.conversation.FeedbackDraft
+import br.com.educare.api.conversation.FeedbackMistake
+import br.com.educare.api.conversation.FeedbackResult
+import br.com.educare.api.conversation.FeedbackVocabulary
 import br.com.educare.api.conversation.Turn
 import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.context.annotation.Bean
@@ -13,9 +17,11 @@ import java.util.concurrent.CopyOnWriteArrayList
 class FakeConversationAi : ConversationAi {
     data class ReplyCall(val setup: ConversationSetup, val history: List<Turn>)
     data class TranslateCall(val text: String, val targetLanguage: String)
+    data class FeedbackCall(val setup: ConversationSetup, val history: List<Turn>, val targetLanguage: String)
 
     val replies = CopyOnWriteArrayList<ReplyCall>()
     val translations = CopyOnWriteArrayList<TranslateCall>()
+    val feedbacks = CopyOnWriteArrayList<FeedbackCall>()
 
     /** When true, every call answers like a provider that is down. */
     @Volatile
@@ -37,13 +43,32 @@ class FakeConversationAi : ConversationAi {
         return translation
     }
 
+    override fun feedback(setup: ConversationSetup, history: List<Turn>, targetLanguage: String): FeedbackResult {
+        if (failing) throw ServiceUnavailableException("The AI is not available right now; try again")
+        feedbacks += FeedbackCall(setup, history, targetLanguage)
+        return FeedbackResult(FEEDBACK, "fake-model")
+    }
+
     fun reset() {
         replies.clear()
         translations.clear()
+        feedbacks.clear()
         failing = false
         translation = "Tradução"
     }
 }
+
+val FEEDBACK = FeedbackDraft(
+    strengths = listOf("Você fez perguntas ao seu parceiro."),
+    mistakes = listOf(FeedbackMistake("I go to Lima last year", "I went to Lima last year", "Use o passado simples.")),
+    vocabulary = listOf(
+        FeedbackVocabulary("sightseeing", "passear e conhecer pontos turísticos", "We went sightseeing."),
+        FeedbackVocabulary("trip", "viagem", "It was a short trip."),
+        FeedbackVocabulary("favorite", "favorito", "My favorite city is Lima."),
+    ),
+    tip = "Tente usar mais conectivos.",
+    estimatedLevel = "A2",
+)
 
 @TestConfiguration(proxyBeanMethods = false)
 class ConversationAiTestConfiguration {

@@ -1,5 +1,6 @@
 package br.com.educare.api.conversation
 
+import br.com.educare.api.flashcard.CardBatchResponse
 import jakarta.validation.Valid
 import org.springframework.data.domain.Page
 import org.springframework.data.domain.Pageable
@@ -32,7 +33,8 @@ class ConversationController(private val service: ConversationService) {
     fun list(
         @PageableDefault(size = 20) pageable: Pageable,
         @RequestParam(required = false) studentId: Long?,
-    ): Page<ConversationResponse> = service.list(pageable, studentId)
+        @RequestParam(required = false) review: ReviewStatus?,
+    ): Page<ConversationResponse> = service.list(pageable, studentId, review)
 
     @GetMapping("/quota")
     @PreAuthorize("hasRole('STUDENT')")
@@ -61,6 +63,33 @@ class ConversationController(private val service: ConversationService) {
     @PreAuthorize("hasRole('STUDENT')")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     fun share(@PathVariable id: Long) = service.share(id)
+
+    /** The AI's feedback on an ended conversation: generated once, then returned from storage. */
+    @PostMapping("/{id}/feedback")
+    @PreAuthorize("hasRole('STUDENT')")
+    fun feedback(@PathVariable id: Long): FeedbackResponse = service.feedback(id)
+
+    /** The feedback's suggested words at the given positions become the student's flashcards, marked as AI. */
+    @PostMapping("/{id}/feedback/vocabulary/cards")
+    @PreAuthorize("hasAnyRole('STUDENT', 'TEACHER')")
+    fun addVocabularyCards(@PathVariable id: Long, @Valid @RequestBody request: VocabularyCardsRequest): CardBatchResponse =
+        service.addVocabularyCards(id, request)
+
+    /** Shares the conversation and asks the teacher to review it. */
+    @PostMapping("/{id}/review-request")
+    @PreAuthorize("hasRole('STUDENT')")
+    fun requestReview(@PathVariable id: Long): ConversationDetailResponse = service.requestReview(id)
+
+    @DeleteMapping("/{id}/review-request")
+    @PreAuthorize("hasRole('STUDENT')")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun cancelReviewRequest(@PathVariable id: Long) = service.cancelReviewRequest(id)
+
+    /** The student's teacher writes or replaces their review. */
+    @PutMapping("/{id}/review")
+    @PreAuthorize("hasRole('TEACHER')")
+    fun review(@PathVariable id: Long, @Valid @RequestBody request: ReviewRequest): ConversationDetailResponse =
+        service.review(id, request)
 
     @DeleteMapping("/{id}/share")
     @PreAuthorize("hasRole('STUDENT')")

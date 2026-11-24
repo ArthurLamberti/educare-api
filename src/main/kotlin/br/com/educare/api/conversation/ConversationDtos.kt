@@ -1,6 +1,8 @@
 package br.com.educare.api.conversation
 
 import jakarta.validation.constraints.NotBlank
+import jakarta.validation.constraints.NotEmpty
+import jakarta.validation.constraints.NotNull
 import jakarta.validation.constraints.Size
 import java.time.Instant
 
@@ -17,6 +19,16 @@ data class StartConversationRequest(
 data class SendMessageRequest(
     @field:NotBlank @field:Size(max = 2000)
     val content: String,
+)
+
+data class ReviewRequest(
+    @field:NotNull @field:NotBlank @field:Size(max = 4000)
+    val comment: String? = null,
+    /** Required when the conversation has AI feedback; null otherwise. */
+    val aiFeedbackVerdict: AiFeedbackVerdict? = null,
+    /** Required with [AiFeedbackVerdict.HAS_ISSUES]. */
+    @field:Size(max = 2000)
+    val aiFeedbackNotes: String? = null,
 )
 
 data class ConversationLevel(val id: Long, val code: String, val name: String)
@@ -45,6 +57,44 @@ data class ConversationResponse(
     val sharedAt: Instant?,
     val studentId: Long,
     val studentName: String,
+    val hasFeedback: Boolean,
+    /** Student messages an ended conversation needs for AI feedback. */
+    val minimumFeedbackMessages: Int,
+    val reviewStatus: ReviewStatus,
+    val reviewRequestedAt: Instant?,
+)
+
+/** The AI's feedback; [generatedBy] is always `AI`, so every client can label it. */
+data class FeedbackResponse(
+    val strengths: List<String>,
+    val mistakes: List<FeedbackMistake>,
+    val vocabulary: List<VocabularyItemResponse>,
+    val tip: String,
+    val estimatedLevel: String?,
+    val generatedBy: String,
+    val model: String,
+    val createdAt: Instant,
+)
+
+/** A suggested word; [inFlashcards] when the student already has a card with this front. */
+data class VocabularyItemResponse(val term: String, val meaning: String, val example: String, val inFlashcards: Boolean)
+
+/** Positions in the feedback's vocabulary to turn into the student's flashcards. */
+data class VocabularyCardsRequest(
+    @field:NotEmpty @field:Size(max = 20)
+    val items: List<Int>? = null,
+)
+
+/** The human review: requested by the student, written by the teacher ([comment] and the rest null until then). */
+data class ReviewResponse(
+    val status: ReviewStatus,
+    val requestedAt: Instant?,
+    val comment: String?,
+    val aiFeedbackVerdict: AiFeedbackVerdict?,
+    val aiFeedbackNotes: String?,
+    val reviewerName: String?,
+    val reviewedAt: Instant?,
+    val updatedAt: Instant?,
 )
 
 data class MessageResponse(
@@ -60,6 +110,10 @@ data class MessageResponse(
 data class ConversationDetailResponse(
     val conversation: ConversationResponse,
     val messages: List<MessageResponse>,
+    /** Null until the student asks for it. */
+    val feedback: FeedbackResponse? = null,
+    /** Null when no review was ever requested or written. */
+    val review: ReviewResponse? = null,
 )
 
 /** The student's message, the AI's reply and the updated progress. */
@@ -99,4 +153,8 @@ fun Conversation.toResponse(properties: ConversationProperties) = ConversationRe
     sharedAt = sharedAt,
     studentId = requireNotNull(student.id),
     studentName = student.user.name,
+    hasFeedback = feedbackAt != null,
+    minimumFeedbackMessages = properties.feedbackMinStudentMessages,
+    reviewStatus = reviewStatus,
+    reviewRequestedAt = reviewRequestedAt,
 )

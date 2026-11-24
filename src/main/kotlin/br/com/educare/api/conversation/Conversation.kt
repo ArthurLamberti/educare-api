@@ -19,6 +19,9 @@ import java.time.Instant
 
 enum class ConversationStatus { OPEN, ENDED }
 
+/** Where the teacher's review of a conversation stands. */
+enum class ReviewStatus { NONE, REQUESTED, REVIEWED }
+
 /** Where a conversation's topic came from. */
 enum class ConversationTopicSource { PLATFORM, TEACHER, CUSTOM }
 
@@ -96,6 +99,18 @@ class Conversation(
     var sharedAt: Instant? = null
         protected set
 
+    /** When the AI feedback was generated; null until then. */
+    var feedbackAt: Instant? = null
+        protected set
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20)
+    var reviewStatus: ReviewStatus = ReviewStatus.NONE
+        protected set
+
+    var reviewRequestedAt: Instant? = null
+        protected set
+
     val completed: Boolean get() = completedAt != null
 
     val open: Boolean get() = status == ConversationStatus.OPEN
@@ -136,8 +151,32 @@ class Conversation(
         if (sharedAt == null) sharedAt = at
     }
 
+    /** Unsharing cancels a pending review request; a written review stays. */
     fun unshare() {
         sharedAt = null
+        if (reviewStatus == ReviewStatus.REQUESTED) cancelReviewRequest()
+    }
+
+    fun feedbackGenerated(at: Instant) {
+        feedbackAt = at
+    }
+
+    /** Shares the conversation and asks for the teacher's review; nothing changes if already requested. */
+    fun requestReview(at: Instant) {
+        share(at)
+        if (reviewStatus == ReviewStatus.NONE) {
+            reviewStatus = ReviewStatus.REQUESTED
+            reviewRequestedAt = at
+        }
+    }
+
+    fun cancelReviewRequest() {
+        reviewStatus = ReviewStatus.NONE
+        reviewRequestedAt = null
+    }
+
+    fun reviewed() {
+        reviewStatus = ReviewStatus.REVIEWED
     }
 }
 

@@ -63,6 +63,8 @@ educare:
     max-messages: 200
     default-conversations-per-day: 1
     max-topics-per-teacher: 100
+    # Student messages an ended conversation needs for AI feedback (change 20).
+    feedback-min-student-messages: 3
     translation-language: pt
     # Languages a student can choose: code -> English name (the name goes into the AI's instructions).
     languages:
@@ -80,6 +82,9 @@ educare:
       model: ${EDUCARE_AI_MODEL:claude-haiku-5-5}
       max-tokens: 300
       translation-max-tokens: 600
+      # Feedback on ended conversations; blank model = the chat model.
+      feedback-model: ${EDUCARE_AI_FEEDBACK_MODEL:}
+      feedback-max-tokens: 1500
       # Sonnet 5.5, Opus 5.5 and Fable reject disabled thinking: set false (and raise max-tokens) when using them.
       disable-thinking: ${EDUCARE_AI_DISABLE_THINKING:true}
       timeout: 30s

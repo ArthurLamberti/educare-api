@@ -43,6 +43,7 @@ interface ConversationRepository : JpaRepository<Conversation, Long> {
               and (:ownStudentId is not null or c.sharedAt is not null)
               and (:teacherId is null or s.teacher.id = :teacherId)
               and (:studentId is null or s.id = :studentId)
+              and (:review is null or c.reviewStatus = :review)
         """,
         countQuery = """
             select count(c) from Conversation c join c.student s
@@ -50,9 +51,10 @@ interface ConversationRepository : JpaRepository<Conversation, Long> {
               and (:ownStudentId is not null or c.sharedAt is not null)
               and (:teacherId is null or s.teacher.id = :teacherId)
               and (:studentId is null or s.id = :studentId)
+              and (:review is null or c.reviewStatus = :review)
         """,
     )
-    fun search(ownStudentId: Long?, teacherId: Long?, studentId: Long?, pageable: Pageable): Page<Conversation>
+    fun search(ownStudentId: Long?, teacherId: Long?, studentId: Long?, review: ReviewStatus?, pageable: Pageable): Page<Conversation>
 }
 
 /** Scoped to the current school by Hibernate (see TenantOwnedEntity). */

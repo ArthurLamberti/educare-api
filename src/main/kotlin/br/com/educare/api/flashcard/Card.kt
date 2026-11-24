@@ -6,6 +6,8 @@ import br.com.educare.api.student.Student
 import br.com.educare.api.tenant.TenantOwnedEntity
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
+import jakarta.persistence.EnumType
+import jakarta.persistence.Enumerated
 import jakarta.persistence.FetchType
 import jakarta.persistence.GeneratedValue
 import jakarta.persistence.GenerationType
@@ -17,6 +19,9 @@ import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
 import java.util.Locale
+
+/** Who wrote a card: the teacher, or an AI (vocabulary suggested in a conversation feedback). */
+enum class CardSource { TEACHER, AI }
 
 /**
  * One flashcard of one student, with that student's spaced-repetition state. Edits keep the id and the
@@ -34,6 +39,11 @@ class Card(
 
     @Column(nullable = false, updatable = false)
     val createdAt: Instant,
+
+    /** Fixed at creation: editing an AI card keeps it marked as AI. */
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 10, updatable = false)
+    val source: CardSource = CardSource.TEACHER,
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

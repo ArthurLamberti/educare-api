@@ -67,7 +67,7 @@ class ReviewService(
         ).filterNotNull()
 
         val loaded = cards.findAllById(dueIds + newIds).associateBy { it.id }
-        val queue = (dueIds + newIds).mapNotNull { id -> loaded[id]?.let { QueueCard(id, it.front, it.back, it.isNew, it.dueAt) } }
+        val queue = (dueIds + newIds).mapNotNull { id -> loaded[id]?.let { QueueCard(id, it.front, it.back, it.source, it.isNew, it.dueAt) } }
         val nextDueAt = if (dueIds.isEmpty()) {
             jdbc.query(
                 "select min(due_at) from cards where student_id = :student and due_at > :now", params,

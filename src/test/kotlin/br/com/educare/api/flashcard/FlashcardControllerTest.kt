@@ -49,6 +49,14 @@ class FlashcardControllerTest : IntegrationTest() {
     private fun id(body: String) = jsonMapper.readTree(body).get("id").asLong()
 
     @Test
+    fun `a teacher's card has the teacher as source`() {
+        add(mariaId, "apple").andExpect {
+            status { isCreated() }
+            jsonPath("$.source") { value("TEACHER") }
+        }
+    }
+
+    @Test
     fun `teacher adds cards to a student, in order, trimmed and new`() {
         add(mariaId, " dog ", " cachorro ").andExpect {
             status { isCreated() }
